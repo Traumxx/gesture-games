@@ -17,23 +17,24 @@ export function classifyPose(landmarks, touching = touchingFinger(landmarks)) {
 }
 
 export class PoseVote {
-  constructor(frames = CONFIG.pose.voteFrames) {
-    this.frames = frames;
+  constructor(holdMs = CONFIG.pose.holdMs) {
+    this.holdMs = holdMs;
     this.reset();
   }
-
   reset() {
-    this.samples = [];
+    this.value = 'UNKNOWN';
+    this.pending = null;
+    this.last = null;
   }
-
-  update(pose) {
-    this.samples.push(pose);
-    if (this.samples.length > this.frames) this.samples.shift();
-    const counts = new Map();
-    for (const sample of this.samples) counts.set(sample, (counts.get(sample) ?? 0) + 1);
-    for (const [sample, count] of counts) {
-      if (count > this.samples.length / 2) return sample;
+  update(pose, time) {
+    if (this.last !== null && (time < this.last || time - this.last > CONFIG.distance.maxSampleGapMs)) this.reset();
+    if (pose !== this.pending) {
+      this.pending = pose;
+      this.since = time;
     }
-    return 'UNKNOWN';
+    this.last = time;
+    const delay = pose === 'PINCH' ? CONFIG.pinch.holdMs : this.holdMs;
+    if (time - this.since >= delay) this.value = pose;
+    return this.value;
   }
 }

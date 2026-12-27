@@ -15,8 +15,7 @@ export async function startCamera(video, onFrame, onError) {
       width: { ideal: idealWidth }, height: { ideal: idealHeight }, frameRate: { ideal: idealFps },
     },
   });
-  const canvas = document.createElement('canvas');
-  const context = canvas.getContext('2d');
+  let switching = false;
   const usingVideoCallback = typeof video.requestVideoFrameCallback === 'function';
   let worker;
   let pending = false;
@@ -45,7 +44,7 @@ export async function startCamera(video, onFrame, onError) {
   async function tick(now, metadata) {
     const mediaTime = metadata?.mediaTime ?? video.currentTime;
     schedule();
-    if (pending || mediaTime <= lastMediaTime || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    if (switching || pending || mediaTime <= lastMediaTime || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
     pending = true;
     lastMediaTime = mediaTime;
     // Anchor the camera's monotonic media timeline to the first frame's
@@ -53,52 +52,65 @@ export async function startCamera(video, onFrame, onError) {
     timelineOffset ??= (metadata?.captureTime ?? now) - mediaTime * 1000;
     const frameTime = timelineOffset + mediaTime * 1000;
     try {
-      const bitmap = await createImageBitmap(video);
+      const width = video.videoWidth, height = video.videoHeight;
+      const ratio = Math.min(1, CONFIG.detectionShortSide / Math.min(width, height));
+      const bitmap = await createImageBitmap(video, {
+        resizeWidth: Math.round(width * ratio), resizeHeight: Math.round(height * ratio), resizeQuality: 'low'
+      });
       if (stopped) bitmap.close();
-      else worker.postMessage({ type: 'frame', frameTime, bitmap }, [bitmap]);
+      else if (switching) { bitmap.close(); pending = false; }
+      else worker.postMessage({ type: 'frame', frameTime, bitmap, camera: { width, height } }, [bitmap]);
     } catch (error) {
       stop();
       onError(error);
     }
   }
 
+  async function startWorker(delegate) {
+    const current = worker = new Worker(new URL('./detector-worker.js', import.meta.url), { type: 'module' });
+    let timer;
+    try {
+      await new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Detector timeout')), delegate === 'GPU' ? 18000 : 60000);
+        current.onmessage = ({ data }) => data.type === 'ready' ? resolve() : reject(new Error(data.message));
+        current.onerror = event => reject(new Error(event.message || 'Detector unavailable'));
+        current.postMessage({ type: 'init', delegate });
+      });
+    } catch (error) {
+      current.terminate();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+    const fail = async error => {
+      if (stopped || switching || current !== worker) return;
+      if (delegate === 'GPU') {
+        switching = true;
+        current.terminate();
+        try {
+          await startWorker('CPU');
+          pending = false;
+          switching = false;
+          return;
+        } catch (fallbackError) { error = fallbackError; }
+      }
+      stop();
+      onError(error);
+    };
+    current.onerror = event => fail(new Error(event.message));
+    current.onmessage = ({ data }) => {
+      if (stopped || current !== worker) return;
+      if (data.type === 'error') return fail(new Error(data.message));
+      pending = false;
+      onFrame(data, video);
+    };
+  }
+
   try {
     video.srcObject = stream;
     await video.play();
-    worker = new Worker(new URL('./detector-worker.js', import.meta.url), { type: 'module' });
-    await new Promise((resolve, reject) => {
-      worker.onmessage = ({ data }) => data.type === 'ready' ? resolve() : reject(new Error(data.message));
-      worker.onerror = event => reject(new Error(event.message || '手部偵測初始化失敗'));
-      worker.postMessage({ type: 'init' });
-    });
-    const fail = message => {
-      stop();
-      onError(new Error(message));
-    };
-    worker.onerror = event => fail(event.message || '手部偵測中斷');
-    worker.onmessage = ({ data }) => {
-      if (data.type === 'error') {
-        fail(data.message);
-        return;
-      }
-      const { bitmap, type, ...frame } = data;
-      pending = false;
-      if (stopped) { bitmap.close(); return; }
-      try {
-        const { width, height } = frame.camera;
-        if (canvas.width !== width || canvas.height !== height) {
-          canvas.width = width;
-          canvas.height = height;
-        }
-        context.setTransform(-1, 0, 0, 1, width, 0);
-        context.drawImage(bitmap, 0, 0, width, height);
-        onFrame(frame, canvas);
-      } catch (error) {
-        fail(error.message);
-      } finally {
-        bitmap.close();
-      }
-    };
+    try { await startWorker('GPU'); }
+    catch { await startWorker('CPU'); }
     schedule();
     return stop;
   } catch (error) {

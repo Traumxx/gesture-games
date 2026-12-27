@@ -44,14 +44,14 @@ class GunTrigger {
 class HandState {
   constructor(config) {
     this.config = config;
-    this.box = new HandBox();
+    this.box = new HandBox(CONFIG.box, config.filter);
     this.pinch = new Pinch();
     this.gun = new GunTrigger();
     this.slash = new Slash(config.slash);
     this.vote = new PoseVote();
     this.grab = new Grab();
-    this.fx = new OneEuro();
-    this.fy = new OneEuro();
+    this.fx = new OneEuro(config.filter);
+    this.fy = new OneEuro(config.filter);
     this.tracked = false;
     this.aim = null;
     this.anchor = null;
@@ -135,16 +135,23 @@ class HandState {
 }
 
 export class GestureEngine {
-  constructor({ layout = 'single', fireMode = 'pinch', slash = {}, fire = {}, allowPause = true } = {}) {
+  constructor({ layout = 'single', fireMode = 'pinch', filter = CONFIG.filter, slash = {}, fire = {}, allowPause = true } = {}) {
     this.layout = layout;
     this.fireMode = fireMode;
     this.splitter = new HandSplitter();
-    const config = { slash: { ...CONFIG.slash, ...slash }, fire: { ...CONFIG.fire, ...fire } };
+    const config = { filter, slash: { ...CONFIG.slash, ...slash }, fire: { ...CONFIG.fire, ...fire } };
     this.hands = Object.fromEntries(SIDES.map(side => [side, new HandState(config)]));
     this.paused = false;
     this.openStartedAt = null;
     this.pauseLatched = false;
     this.allowPause = allowPause;
+  }
+
+  setSlashSpeed(speed) {
+    for (const hand of Object.values(this.hands)) {
+      hand.slash.config.speed = speed;
+      hand.interruptSlash();
+    }
   }
 
   setFireMode(mode) {
@@ -205,7 +212,7 @@ export class GestureEngine {
         continue;
       }
       hand.tracked = true;
-      const pose = hand.vote.update(raw.pose);
+      const pose = hand.vote.update(raw.pose, frameTime);
       if (pausing || this.paused) {
         hand.interrupt();
       } else {

@@ -20,13 +20,13 @@ export class Pinch {
   }
 
   reset(requireNeutral = false) {
-    this.frames = 0;
+    this.startedAt = null;
     this.held = false;
     this.armed = !requireNeutral;
   }
 
   update(landmarks, frameTime, touching = touchingFinger(landmarks, this.config)) {
-    const { release, depthMax, releaseDepthMargin, frames } = this.config;
+    const { release, depthMax, releaseDepthMargin, holdMs } = this.config;
     const neutral = flatDist(landmarks, 4, 8) > release ||
       dist(landmarks[4], landmarks[8]) / palm(landmarks) > depthMax + releaseDepthMargin ||
       !fingerOut(landmarks, 8);
@@ -37,12 +37,11 @@ export class Pinch {
       return wasHeld ? { type: 'up' } : null;
     }
     if (touching !== 8) {
-      this.frames = 0;
+      this.startedAt = null;
       return null;
     }
-    if (this.frames === 0) this.startedAt = frameTime;
-    this.frames++;
-    if (this.frames < frames) return null;
+    if (this.startedAt === null || frameTime < this.startedAt || frameTime - this.startedAt > CONFIG.distance.maxSampleGapMs) this.startedAt = frameTime;
+    if (frameTime - this.startedAt < holdMs) return null;
     this.held = true;
     return { type: 'down', startedAt: this.startedAt };
   }

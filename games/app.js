@@ -1,3 +1,4 @@
+import {settings,displayPoint} from './motion.js'
 import {extendCut} from './stroke.js'
 import {prepare,textMode,soundFor} from './media.js'
 import {instruction,advice} from './input-ui.js'
@@ -22,6 +23,19 @@ let hint='',hintTime=0,hover,hoverTime=0,flash=0,icon='',paused=false,streamFram
 const blades=new Map()
 let menuOrigin,menuMoved=false,rearm=false,palms=false,pauseProgress=0,unassigned=false,idle=0,slashEnd,primary,lastMove=0
 let audio,fx,muted=false,suspended=false,initializing=false
+const motions=new Map()
+const prefs=settings(speed=>engine?.setSlashSpeed(speed),()=>{
+ motions.clear();trace=[];cursor=null;blades.clear();slashEnd=null;hoverTime=0
+ syncPause()
+})
+function gameEngine(layout,allowPause=true){
+ const filter=!allowPause||['pairs','lights'].includes(g?.slug)?CONFIG.filter:CONFIG.gameFilter
+ return new GestureEngine({layout,allowPause,filter,slash:{speed:prefs.speed,...(layout==='dual'?{reverseWindowMs:150}:{})}})
+}
+function predicted(p,side){
+ return live&&phase!=='lobby'&&['practice','play'].includes(phase)&&!['pairs','lights'].includes(g?.slug)
+  ?displayPoint(p,motions.get(side),performance.now(),W,H,engine.layout==='dual'):p
+}
 const volume=document.createElement('button')
 volume.id='volume';volume.textContent='🔊';volume.setAttribute('aria-label','音效靜音')
 $('header').append(volume)
@@ -38,7 +52,7 @@ function startBank(){
  }).catch(()=>{if(fx===bank){initializing=false;fx=null;document.body.dataset.sound='error'}})
 }
 function syncPause(){
- const freeze=paused||document.hidden
+ const freeze=paused||document.hidden||prefs.open
  if(freeze===suspended)return
  suspended=freeze
  if(freeze)fx?.pause()
@@ -87,7 +101,7 @@ $('#speech').onclick=e=>{voice=!voice;e.target.textContent='語音'+(voice?'開'
 function reduced(){ $('#soft').classList.toggle('active',soft);$('#soft').textContent=soft?'已減弱':'減弱效果'}
 reduced();$('#soft').onclick=()=>{soft=!soft;fx?.setReduced(soft);reduced()}
 function chooseMode(error=''){
- stop?.();mirror=null;stop=null;streamFrames=null;live=false;manual=missing=false
+ prefs.reset();stop?.();mirror=null;stop=null;streamFrames=null;live=false;manual=missing=false
  $('#cam').textContent='開鏡頭'
  enter('lobby');phase=document.body.dataset.phase='start'
  $('#introText').textContent=error||'伸出食指，跟著示範玩'
@@ -103,8 +117,8 @@ async function openCamera(){
  $('#hands').disabled=$('#pointer').disabled=$('#cam').disabled=true
  $('#hands').textContent='正在開啟鏡頭…';$('#cam').textContent='載入中'
  try{
-  stop=await startCamera($('video'),detect,fail)
-  live=true;remember('hand')
+  stop=await startCamera($('video'),(frame,image)=>{prefs.sample(frame);detect(frame,image)},fail)
+  prefs.reset();live=true;remember('hand')
   if(entry)enter('lobby')
   else if(phase==='title')enter('title')
   else if(phase!=='lobby')enter('find')
@@ -124,12 +138,12 @@ function button(text,next){
 }
 function enter(next){
  phase=document.body.dataset.phase=next;elapsed=ready=hoverTime=hintTime=flash=0;panel.replaceChildren()
- menuOrigin=null;menuMoved=false;hover?.classList.remove('over');hover=null;idle=0;trace=[];slashEnd=null;blades.clear();previous=null;rearm=false;palms=false;pauseProgress=0;manual=missing=paused=false;window.speechSynthesis?.cancel()
+ motions.clear();menuOrigin=null;menuMoved=false;hover?.classList.remove('over');hover=null;idle=0;trace=[];slashEnd=null;blades.clear();previous=null;rearm=false;palms=false;pauseProgress=0;manual=missing=paused=false;window.speechSynthesis?.cancel()
  $('#brand').textContent=phase==='lobby'?'手勢遊樂場':g.name
  if(['lobby','title','find','count','result'].includes(next)){
   const layout=['find','count'].includes(next)&&g.mode==='dual'?'dual':'single'
   const menuPhase=['lobby','result','title'].includes(next)
-  if(!engine||engine.layout!==layout||engine.paused||menuPhase||!engine.allowPause)engine=new GestureEngine({layout,allowPause:!menuPhase})
+  if(!engine||engine.layout!==layout||engine.paused||menuPhase||!engine.allowPause)engine=gameEngine(layout,!menuPhase)
   hands=[];cursor=null;primary=null
  }
  if(next==='lobby'){
@@ -166,10 +180,12 @@ function trackingHeight(aspect){
  return Math.max(W*.5625,Math.min(H,W*aspect*1.18))
 }
 function detect(frame,image){
+ if(prefs.open)return
  mirror=image;const vw=W,vh=trackingHeight(frame.camera.height/frame.camera.width),scale=H/vh
  const result=engine.update({...frame,viewport:{width:vw,height:vh}})
  const map=a=>a&&({x:a.x,y:a.y*scale})
- hands=Object.values(result.hands).filter(h=>h.tracked).map(h=>({...h,aim:map(h.aim)}))
+ hands=Object.entries(result.hands).filter(([,h])=>h.tracked).map(([side,h])=>({...h,side,aim:map(h.aim)}))
+ for(const side of motions.keys())if(!result.hands[side]?.tracked)motions.delete(side)
  unassigned=frame.landmarks.length>0&&!hands.length
  if(phase==='lobby'&&live){
   const s=unassigned?'↔ 把手移到左邊或右邊':!hands.length?'舉起手，伸直食指':!menuMoved?'移動食指選遊戲，停留 1.5 秒確認':'停留 1.5 秒選卡，移到上下緣捲動'
@@ -185,14 +201,14 @@ function detect(frame,image){
  if(rearm&&!palms){
   // Drop the second palm's tracking history before resuming single-hand play.
   rearm=false;manual=false;primary=null
-  engine=new GestureEngine({layout:engine.layout})
+  engine=gameEngine(engine.layout)
   return detect(frame,image)
  }
  if(manual&&!result.paused)rearm=true
  manual=result.paused||rearm;lastSeen=performance.now()
- if(palms||manual){cursor=null;trace=[];slashEnd=null;blades.clear();return}
+ if(palms||manual){motions.clear();cursor=null;trace=[];slashEnd=null;blades.clear();return}
  if(!hands.length){cursor=null;trace=[];slashEnd=null;blades.clear();primary=null;return}
- if(engine.layout==='dual'&&hands.length<2){blades.clear();trace=[];cursor=null;return}
+ if(engine.layout==='dual'&&hands.length<2){motions.clear();blades.clear();trace=[];cursor=null;return}
  if(engine.layout==='single'){
   const aims=result.events.filter(e=>e.type==='aim'&&e.source==='index')
   if(!aims.some(e=>e.hand===primary))primary=aims[0]?.hand??primary
@@ -224,6 +240,11 @@ function tip(s){
 function move(p,hand,lag=0,frameTime=0){
  cursor={...p,hand}
  lastMove=performance.now()
+ if(live){
+  const prev=motions.get(hand),dt=frameTime-prev?.time
+  const velocity=dt>0&&dt<=150?{dt,dx:p.x-prev.x,dy:p.y-prev.y}:{dt:1,dx:0,dy:0}
+  motions.set(hand,{...p,...velocity,time:frameTime,at:lastMove})
+ }
  if(blades.has(hand)){
   const cut=blades.get(hand),next=extendCut(cut,p,hand,frameTime)
   blades.delete(hand)
@@ -291,7 +312,7 @@ function menu(dt){
 }
 function pointer(){
  if(!cursor)return
- const {x,y}=cursor
+ const {x,y}=predicted(cursor,cursor.hand)
  const tail=trace.filter(a=>performance.now()-a.t<(g?.mode==='wand'?900:150))
  for(const hand of ['left','right']){
   c.beginPath();for(const a of tail)if(a.hand===hand)c.lineTo(a.x,a.y)
@@ -314,7 +335,7 @@ function pointer(){
   c.restore()
  }
  if(engine.layout==='dual'){
-  for(const a of live?hands.map(h=>h.aim).filter(Boolean):[cursor]){
+  for(const a of live?hands.map(h=>predicted(h.aim,h.side)).filter(Boolean):[cursor]){
    const col=a.x<W/2?'#67fffb':'#ff85cb'
    const ay=a.y
    c.save();c.shadowBlur=16;c.shadowColor=col;c.beginPath();c.moveTo(a.x,ay);c.lineTo(a.x+(a.x<W/2?1:-1)*S*.095,ay-S*.14);c.lineWidth=12;c.strokeStyle=col;c.stroke();c.lineWidth=4;c.strokeStyle='white';c.stroke();c.restore()
@@ -334,7 +355,10 @@ function banner(text,x,y,size,color){
 }
 function find(dt){
  const w=Math.min(W*.92,(H-140)*1.33),h=w*.75,y=Math.max(H*.53,Math.min(H-h/2,174+h*.28))
- if(mirror)c.drawImage(mirror,(W-w)/2,y-h/2,w,h)
+ if(mirror){
+  c.save();if(mirror instanceof HTMLVideoElement){c.translate(W,0);c.scale(-1,1)}
+  c.drawImage(mirror,(W-w)/2,y-h/2,w,h);c.restore()
+ }
  const ok=!live||(!missing&&!range)
  ready=ok?ready+dt:0
  const dual=g.mode==='dual'
@@ -352,6 +376,8 @@ let last=0
 function loop(now){
  const dt=Math.min(100,Math.max(0,now-last));last=now
  if(phase==='start'){requestAnimationFrame(loop);return}
+ prefs.render(now)
+ if(prefs.open){requestAnimationFrame(loop);return}
  if(streamFrames&&!(phase==='title'&&replay==='pinch'&&!query.has('check'))){
   rt+=dt
   while(ri<streamFrames.length&&streamFrames[ri].frameTime<=rt){
@@ -383,7 +409,8 @@ function loop(now){
   if(round.feedback)idle=0
   c.save()
   if(!soft&&round.intense&&(round.freeze||round.scare>480))c.translate(8*Math.sin(now*.11),7*Math.cos(now*.15))
-  stage(c,g,round,W,H,cursor,soft)
+  const visual=cursor&&predicted(cursor,cursor.hand)
+  stage(c,g,round,W,H,visual,soft)
   if(!teach&&round.missed>(round.lastMiss||0)){round.lastMiss=round.missed;fx?.miss()}
   if(round.scare&&!round.warned){if(!soft){fx?.scare();ding(94,.38)};round.warned=true}
   if(!round.scare)round.warned=false
@@ -391,14 +418,14 @@ function loop(now){
    round.beat=Math.floor(round.time/500);ding(round.beat%2?310:620,.065)
   }
   const secondBlade=show&&g.mode==='dual'&&elapsed>=1800
-  if(!secondBlade&&!(show&&['pairs','lights'].includes(g.slug)))actors(c,g,round,W,H,cursor,soft,teach)
+  if(!secondBlade&&!(show&&['pairs','lights'].includes(g.slug)))actors(c,g,round,W,H,visual,soft,teach)
   if(round.suggestion){
    const o=round.suggestion
    ring(c,o.x,o.y,o.r*(1.08+(soft?0:.05*Math.sin(now*.005))),'#ffd34f',6)
   }
   effects(c,g,round,S,soft)
   c.restore()
-  if(cursor&&!show&&['catch','feed','wand'].includes(g.mode)&&!sprite(c,g,g.mode==='wand'?3:1,cursor.x,cursor.y+24,S*.08,round.time))label(c,{catch:'🧤',feed:'🥕',wand:'🪄'}[g.mode],cursor.x,cursor.y+24,S*.11)
+  if(cursor&&!show&&['catch','feed','wand'].includes(g.mode)&&!sprite(c,g,g.mode==='wand'?3:1,visual.x,visual.y+24,S*.08,round.time))label(c,{catch:'🧤',feed:'🥕',wand:'🪄'}[g.mode],visual.x,visual.y+24,S*.11)
   if(show){
    const target=secondBlade?{...round.items[0],hand:'right',dir:-1,x:W*.75}:round.items[0]
    if(secondBlade)item(c,g,target,elapsed)

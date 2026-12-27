@@ -1,14 +1,14 @@
 import { CONFIG } from './config.js';
 
 export class Grab {
-  constructor(frames = CONFIG.pose.voteFrames) {
-    this.frames = frames;
+  constructor(holdMs = CONFIG.pose.holdMs) {
+    this.holdMs = holdMs;
     this.held = false;
     this.interrupt();
   }
 
   interrupt() {
-    this.count = 0;
+    this.last = null;
     this.startedAt = null;
   }
 
@@ -18,8 +18,9 @@ export class Grab {
       this.interrupt();
       return null;
     }
-    if (this.count === 0) this.startedAt = frameTime;
-    if (++this.count < this.frames) return null;
+    if (this.last === null || frameTime - this.last > CONFIG.distance.maxSampleGapMs || frameTime < this.last) this.startedAt = frameTime;
+    this.last = frameTime;
+    if (frameTime - this.startedAt < this.holdMs) return null;
     const startedAt = this.startedAt;
     this.interrupt();
     this.held = !this.held;

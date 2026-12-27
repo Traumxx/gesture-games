@@ -12,5 +12,18 @@
 </section>
 <header><button id="back">⌂ 大廳</button><strong id="brand">手勢遊樂場</strong><button id="cam">開鏡頭</button><button id="speech">語音開</button><button id="soft">減震</button></header>
 <main><div id="status" role="status"></div><section id="grid"></section></main>
+<button id="options" aria-label="設定" title="設定">⚙</button>
+<output hidden id="metrics" aria-live="off"></output>
+<dialog id="settings" aria-labelledby="settingsTitle">
+<form method="dialog">
+ <h2 id="settingsTitle">遊戲設定</h2>
+ <label>揮刀靈敏度 <select id="sensitivity">
+  <option value="low">低</option><option selected value="medium">中</option><option value="high">高</option>
+ </select></label>
+ <small>切水果、雙刀砍拍不易命中時，試試「高」。</small>
+ <label>顯示效能 <input id="showPerf" type="checkbox"></label>
+ <button>完成</button>
+</form>
+</dialog>
 <video hidden muted playsinline></video><canvas id="scene"></canvas>
 <div id="panel"></div><script type="module" src="./games/app.js"></script></html>

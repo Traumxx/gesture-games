@@ -4,10 +4,10 @@ import { OneEuro } from './filters.js';
 const clamp = value => Math.max(0, Math.min(1, value));
 
 export class HandBox {
-  constructor(config = CONFIG.box) {
+  constructor(config = CONFIG.box, filter = CONFIG.filter) {
     this.config = config;
-    this.fx = new OneEuro();
-    this.fy = new OneEuro();
+    this.fx = new OneEuro(filter);
+    this.fy = new OneEuro(filter);
     this.center = null;
     this.position = null;
   }
