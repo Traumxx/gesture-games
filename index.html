@@ -1,0 +1,16 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>手勢遊樂場</title><link rel="icon" href="data:,"><link rel="stylesheet" href="./games/ui.css">
+<body data-phase="start">
+<section id="welcome" aria-label="選擇玩法">
+ <div class="intro">
+  <div class="handmark" aria-hidden="true">👋</div>
+  <h1>手勢遊樂場</h1>
+  <p id="introText" role="status">伸出食指，跟著示範玩</p>
+  <button id="hands" disabled>用手來玩（開鏡頭）</button>
+  <button id="pointer" disabled>沒有鏡頭？用滑鼠／觸控</button>
+  <small>鏡頭影像只在這台裝置處理</small>
+ </div>
+</section>
+<header><button id="back">⌂ 大廳</button><strong id="brand">手勢遊樂場</strong><button id="cam">開鏡頭</button><button id="speech">語音開</button><button id="soft">減震</button></header>
+<main><div id="status" role="status"></div><section id="grid"></section></main>
+<video hidden muted playsinline></video><canvas id="scene"></canvas>
+<div id="panel"></div><script type="module" src="./games/app.js"></script></html>
